@@ -2,7 +2,7 @@
    CAMPUSIQ FACULTY API CONNECTION
    Keep this URL aligned with the Java backend port.
 ===================================================== */
-const CAMPUSIQ_API_BASE = "http://localhost:8081/api";
+const CAMPUSIQ_API_BASE = "https://campus-faculty-backend-e1kr.onrender.com/api";
 
 async function campusIQRequest(endpoint, options = {}) {
     const token = localStorage.getItem("campusiqFacultyToken");
