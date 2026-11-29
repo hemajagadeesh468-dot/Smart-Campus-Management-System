@@ -2,8 +2,7 @@
    CAMPUSIQ FACULTY API CONNECTION
    Keep this URL aligned with the Java backend port.
 ===================================================== */
-const CAMPUSIQ_API_BASE = "https://campus-faculty-backend-e1kr.onrender.com/api";
-
+const CAMPUSIQ_API_BASE = "http://localhost:8081/api";
 async function campusIQRequest(endpoint, options = {}) {
     const token = localStorage.getItem("campusiqFacultyToken");
     const headers = {
@@ -2037,7 +2036,8 @@ document.addEventListener("DOMContentLoaded", async () => {
                         <span>${Number(item.maximum_marks)} Marks</span>
                     </div>
 
-                    <button class="assignment-review-button" disabled>
+                    <button class="assignment-review-button"
+                            data-assignment-id="${item.id}">
                         Review Submissions
                     </button>
 
@@ -2086,6 +2086,173 @@ document.addEventListener("DOMContentLoaded", async () => {
         console.error("Assignments loading failed:", error);
     }
 
+});
+ /* ==========================================
+   FACULTY - REVIEW STUDENT SUBMISSIONS
+========================================== */
+
+document.addEventListener("click", async function (event) {
+    const button = event.target.closest(".assignment-review-button");
+    if (!button) return;
+
+    const assignmentId = button.dataset.assignmentId;
+    if (!assignmentId) return;
+
+    button.disabled = true;
+    button.textContent = "Loading...";
+
+    try {
+        const result = await campusIQRequest(
+            `/assignments/${assignmentId}/submissions`
+        );
+
+        const submissions = result.submissions || [];
+
+        const overlay = document.createElement("div");
+        overlay.className = "review-overlay";
+
+        overlay.innerHTML = `
+            <div class="review-panel">
+                <button class="review-close" type="button">×</button>
+                <h2>Review Submissions</h2>
+                <p>${submissions.length} student submission(s)</p>
+
+                <div class="review-list">
+                    ${submissions.length ? submissions.map(s => `
+                        <div class="review-card" data-id="${s.id}">
+                            <h3>${escapeReviewHTML(s.studentName)}</h3>
+                            <p>Student ID: ${escapeReviewHTML(s.studentId)}</p>
+                            <p>Email: ${escapeReviewHTML(s.studentEmail)}</p>
+                            <p>File: ${escapeReviewHTML(s.fileName)}</p>
+                            <p>Status: <span class="submission-status">${escapeReviewHTML(s.status)}</span></p>
+
+                            <button class="download-submission"
+                                data-id="${s.id}">
+                                Download Submission
+                            </button>
+
+                            <label>Marks</label>
+                            <input class="review-marks" type="number"
+                                min="0" placeholder="Enter marks"
+                                value="${s.marks ?? ""}">
+
+                            <label>Feedback</label>
+                            <textarea class="review-feedback"
+                                placeholder="Enter feedback">${escapeReviewHTML(s.feedback || "")}</textarea>
+
+                            <button class="save-review"
+                                data-id="${s.id}">
+                                Save Review
+                            </button>
+                        </div>
+                    `).join("") : "<p>No student submissions yet.</p>"}
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(overlay);
+
+        overlay.querySelector(".review-close").onclick = () => overlay.remove();
+
+    } catch (error) {
+        alert("Unable to load submissions: " + error.message);
+    } finally {
+        button.disabled = false;
+        button.textContent = "Review Submissions";
+    }
+});
+function escapeReviewHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+    })[char]);
+}
+document.addEventListener("click", async function (event) {
+
+    const download = event.target.closest(".download-submission");
+
+    if (!download) return;
+
+    download.disabled = true;
+    download.textContent = "Downloading...";
+
+    try {
+        const response = await fetch(
+            `${CAMPUSIQ_API_BASE}/submissions/${download.dataset.id}/file`,
+            {
+                headers: {
+                    Authorization: `Bearer ${localStorage.getItem("campusiqFacultyToken")}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error("Download failed");
+        }
+
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+
+        a.href = url;
+        a.download = "student-submission";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+
+        URL.revokeObjectURL(url);
+
+    } catch (error) {
+        alert(error.message);
+    } finally {
+        download.disabled = false;
+        download.textContent = "Download Submission";
+    }
+});
+document.addEventListener("click", async function (event) {
+
+    const save = event.target.closest(".save-review");
+
+    if (!save) return;
+
+    const card = save.closest(".review-card");
+    const marks = card.querySelector(".review-marks").value;
+    const feedback = card.querySelector(".review-feedback").value;
+
+    if (marks === "" || Number(marks) < 0) {
+        alert("Please enter valid marks.");
+        return;
+    }
+
+    save.disabled = true;
+    save.textContent = "Saving...";
+
+    try {
+        await campusIQRequest(
+            `/submissions/${save.dataset.id}/review`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({
+                    marks: Number(marks),
+                    feedback: feedback
+                })
+            }
+        );
+
+        alert("Review saved successfully!");
+
+        const status = card.querySelector(".submission-status");
+        if (status) status.textContent = "Reviewed";
+
+    } catch (error) {
+        alert("Could not save review: " + error.message);
+    } finally {
+        save.disabled = false;
+        save.textContent = "Save Review";
+    }
 });
 
 /* ==========================================
@@ -2972,3 +3139,51 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
 });
+
+// FACULTY PROFILE LOGOUT
+const facultyLogoutBtn = document.getElementById("facultyLogoutBtn");
+
+if (facultyLogoutBtn) {
+    facultyLogoutBtn.addEventListener("click", async function () {
+
+        const confirmLogout = confirm(
+            "Are you sure you want to log out of CampusIQ Faculty Portal?"
+        );
+
+        if (!confirmLogout) return;
+
+        facultyLogoutBtn.disabled = true;
+        facultyLogoutBtn.innerHTML = "Logging out...";
+
+        try {
+            const token = localStorage.getItem("campusiqFacultyToken");
+
+            const response = await fetch(
+                `${CAMPUSIQ_API_BASE}/logout`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${token}`,
+                        "Content-Type": "application/json"
+                    }
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error("Logout failed");
+            }
+
+            localStorage.removeItem("campusiqFacultyToken");
+            localStorage.removeItem("campusiqFacultyUser");
+
+            window.location.replace("login.html");
+
+        } catch (error) {
+            alert("Unable to log out. Please try again.");
+
+            facultyLogoutBtn.disabled = false;
+            facultyLogoutBtn.innerHTML =
+                '<i class="fas fa-sign-out-alt"></i> Logout';
+        }
+    });
+}

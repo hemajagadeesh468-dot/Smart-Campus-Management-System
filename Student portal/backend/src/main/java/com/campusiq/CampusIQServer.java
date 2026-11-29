@@ -17,6 +17,10 @@ import java.util.stream.Collectors;
 public class CampusIQServer {
  private static final int PORT=Integer.parseInt(System.getenv().getOrDefault("PORT","8080"));
  private static final String DB=System.getenv().getOrDefault("CAMPUSIQ_DB","campusiq.db");
+ private static final String FACULTY_DB = System.getenv().getOrDefault(
+    "CAMPUSIQ_FACULTY_DB",
+    "C:/Users/Hema J/campus IQ/Faculty portal/backend/database/faculty_portal.db"
+);
  private static final Path FRONT=Paths.get("../frontend").toAbsolutePath().normalize();
  private static final ObjectMapper JSON=new ObjectMapper();
  private static final Set<String> MODULES=Set.of("assignments","attendance","calendar","events","grievances","library","payments","quizzes","quiz_attempts","results","timetable","notifications","students","faculty","courses","resources","activities","bookings");
@@ -34,12 +38,39 @@ public class CampusIQServer {
   server.start();
  }
  private static Connection connect() throws SQLException { return DriverManager.getConnection("jdbc:sqlite:"+DB); }
+ private static Connection connectFacultyDb() throws SQLException {
+    Connection c = DriverManager.getConnection("jdbc:sqlite:" + FACULTY_DB);
+    try (Statement s = c.createStatement()) {
+        s.execute("PRAGMA busy_timeout=5000");
+    }
+    return c;
+}
  private static void initializeDatabase() throws Exception {
   Class.forName("org.sqlite.JDBC");
   try(Connection c=connect(); Statement s=c.createStatement()) {
    s.execute("PRAGMA foreign_keys=ON");
    s.execute("CREATE TABLE IF NOT EXISTS students(id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT UNIQUE NOT NULL, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, department TEXT DEFAULT 'CSE - Data Science', semester TEXT DEFAULT '3', phone TEXT DEFAULT '')");
    s.execute("CREATE TABLE IF NOT EXISTS campus_records(id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER, module TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(owner_id) REFERENCES students(id))");
+   s.execute("""
+    CREATE TABLE IF NOT EXISTS assignment_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        assignment_id INTEGER NOT NULL,
+        faculty_id TEXT NOT NULL,
+        owner_id INTEGER NOT NULL,
+        student_id TEXT NOT NULL,
+        student_name TEXT NOT NULL,
+        student_email TEXT NOT NULL,
+        original_file_name TEXT NOT NULL,
+        stored_file_name TEXT NOT NULL,
+        submitted_at TEXT NOT NULL,
+        status TEXT DEFAULT 'Pending Review',
+        marks REAL,
+        feedback TEXT DEFAULT '',
+        reviewed_at TEXT,
+        UNIQUE(faculty_id, assignment_id, owner_id),
+        FOREIGN KEY(owner_id) REFERENCES students(id)
+    )
+    """);
    s.execute("CREATE INDEX IF NOT EXISTS idx_records_owner_module ON campus_records(owner_id,module)");
    try(PreparedStatement p=c.prepareStatement("SELECT id FROM students WHERE email=?")){p.setString(1,"student@gmu.edu");try(ResultSet r=p.executeQuery()){if(!r.next())try(PreparedStatement ins=c.prepareStatement("INSERT INTO students(student_id,name,email,password_hash) VALUES(?,?,?,?)")){ins.setString(1,"GMU2026001");ins.setString(2,"Demo Student");ins.setString(3,"student@gmu.edu");ins.setString(4,PasswordUtil.hash("Student@123"));ins.executeUpdate();}}}
   }
@@ -56,7 +87,22 @@ public class CampusIQServer {
    if(path.equals("/me")&&method.equals("GET")){sendJson(x,200,student(owner));return;}
    if(path.equals("/profile")&&method.equals("PATCH")){Map<String,Object> data=readJson(x);updateProfile(owner,data);sendJson(x,200,student(owner));return;}
    if(path.equals("/dashboard")&&method.equals("GET")){sendJson(x,200,dashboard(owner));return;}
-   String[] bits=path.split("/");
+   String[] bits = path.split("/");
+   // FACULTY ASSIGNMENTS - STUDENT VIEW
+    if (path.equals("/assignments") && method.equals("GET")) {
+        listFacultyAssignments(x, owner);
+        return;
+    }
+
+    // STUDENT ASSIGNMENT SUBMISSION
+    if (bits.length == 4
+            && bits[1].equals("assignments")
+            && bits[3].equals("submit")
+            && method.equals("POST")) {
+        submitAssignment(x, owner, bits[2]);
+        return;
+    }
+  
    if(bits.length>=2 && bits[1].equals("bookings") && method.equals("POST")) { Map<String,Object> d=readJson(x); Map<String,Object> b=BOOKINGS.book(str(d,"resource"),str(d,"slot"),String.valueOf(owner)); createRecord(owner,"bookings",b); sendJson(x,201,b); return; }
    if(bits.length>=2 && MODULES.contains(bits[1])) { String module=bits[1]; if(bits.length==2){records(x,owner,module,method);return;} if(bits.length==3){record(x,owner,module,bits[2],method);return;} }
    sendJson(x,404,Map.of("error","API route not found."));
@@ -72,6 +118,244 @@ public class CampusIQServer {
    String token=UUID.randomUUID().toString();SESSIONS.put(token,r.getInt("id"));x.getResponseHeaders().add("Set-Cookie","CAMPUSIQ_SESSION="+token+"; Path=/; HttpOnly; SameSite=Lax");send(x,200,"Login successful.","text/plain; charset=utf-8");
   }}
  }
+ // GET FACULTY-CREATED ASSIGNMENTS FOR A STUDENT
+private static void listFacultyAssignments(HttpExchange x, int owner) throws Exception {
+
+    List<Map<String, Object>> assignments = new ArrayList<>();
+
+    Map<String, Object> studentInfo = student(owner);
+    String studentId = String.valueOf(studentInfo.get("studentId"));
+
+    try (
+        Connection facultyConnection = connectFacultyDb();
+        PreparedStatement p = facultyConnection.prepareStatement(
+            "SELECT id, faculty_id, title, course, description, " +
+            "due_date, maximum_marks, status, submissions, total_students " +
+            "FROM assignments ORDER BY id DESC"
+        );
+        ResultSet r = p.executeQuery()
+    ) {
+        while (r.next()) {
+
+            long assignmentId = r.getLong("id");
+            String facultyId = r.getString("faculty_id");
+
+            Map<String, Object> item = new LinkedHashMap<>();
+
+            item.put("id", assignmentId);
+            item.put("facultyId", facultyId);
+            item.put("title", r.getString("title"));
+            item.put("course", r.getString("course"));
+            item.put("description", r.getString("description"));
+            item.put("dueDate", r.getString("due_date"));
+            item.put("maximumMarks", r.getInt("maximum_marks"));
+            item.put("status", r.getString("status"));
+            item.put("totalStudents", r.getInt("total_students"));
+
+            try (
+                Connection studentConnection = connect();
+                PreparedStatement submissionQuery = studentConnection.prepareStatement(
+                    "SELECT id, submitted_at, status, marks, feedback " +
+                    "FROM assignment_submissions " +
+                    "WHERE assignment_id=? AND faculty_id=? AND owner_id=?"
+                )
+            ) {
+                submissionQuery.setLong(1, assignmentId);
+                submissionQuery.setString(2, facultyId);
+                submissionQuery.setInt(3, owner);
+
+                try (ResultSet submission = submissionQuery.executeQuery()) {
+
+                    if (submission.next()) {
+                        item.put("submissionId", submission.getLong("id"));
+                        item.put("submittedAt", submission.getString("submitted_at"));
+                        item.put("submissionStatus", submission.getString("status"));
+                        item.put("marks", submission.getObject("marks"));
+                        item.put("feedback", submission.getString("feedback"));
+                        item.put("submitted", true);
+                    } else {
+                        item.put("submissionId", null);
+                        item.put("submissionStatus", "Not Submitted");
+                        item.put("submitted", false);
+                    }
+                }
+            }
+
+            assignments.add(item);
+        }
+    }
+
+    sendJson(x, 200, Map.of("items", assignments));
+}
+
+// STUDENT ASSIGNMENT FILE UPLOAD
+private static void submitAssignment(
+        HttpExchange x, int owner, String assignmentIdText) throws Exception {
+
+    long assignmentId;
+
+    try {
+        assignmentId = Long.parseLong(assignmentIdText);
+        if (assignmentId <= 0) throw new NumberFormatException();
+    } catch (NumberFormatException e) {
+        throw new IllegalArgumentException("Invalid assignment ID.");
+    }
+
+    Map<String, Object> body = readJson(x);
+
+    String fileName = str(body, "fileName").trim();
+    String base64 = str(body, "contentBase64");
+
+    if (fileName.isBlank() || base64.isBlank()) {
+        throw new IllegalArgumentException("Please select a file.");
+    }
+
+    String safeName = Paths.get(fileName).getFileName().toString();
+    String extension = safeName.contains(".")
+        ? safeName.substring(safeName.lastIndexOf(".")).toLowerCase(Locale.ROOT)
+        : "";
+
+    Set<String> allowed = Set.of(
+        ".pdf", ".doc", ".docx", ".zip", ".txt",
+        ".java", ".html", ".css", ".js"
+    );
+
+    if (!allowed.contains(extension)) {
+        throw new IllegalArgumentException("Unsupported file type.");
+    }
+
+    byte[] fileBytes;
+
+    try {
+        fileBytes = Base64.getDecoder().decode(base64);
+    } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("Invalid uploaded file data.");
+    }
+
+    if (fileBytes.length == 0 || fileBytes.length > 5 * 1024 * 1024) {
+        throw new IllegalArgumentException("File must be between 1 byte and 5 MB.");
+    }
+
+    String facultyId;
+
+    try (
+        Connection c = connectFacultyDb();
+        PreparedStatement p = c.prepareStatement(
+            "SELECT faculty_id, status FROM assignments WHERE id=?"
+        )
+    ) {
+        p.setLong(1, assignmentId);
+
+        try (ResultSet r = p.executeQuery()) {
+            if (!r.next()) {
+                throw new IllegalArgumentException("Assignment not found.");
+            }
+
+            facultyId = r.getString("faculty_id");
+
+            if (!"Active".equalsIgnoreCase(r.getString("status"))) {
+                throw new IllegalArgumentException("This assignment is closed.");
+            }
+        }
+    }
+
+    Map<String, Object> studentInfo = student(owner);
+
+    String studentId = String.valueOf(studentInfo.get("studentId"));
+    String studentName = String.valueOf(studentInfo.get("name"));
+    String studentEmail = String.valueOf(studentInfo.get("email"));
+
+    String storedName = UUID.randomUUID().toString() + extension;
+    Path uploadDirectory = Paths.get("uploads", "assignments")
+        .toAbsolutePath().normalize();
+
+    Files.createDirectories(uploadDirectory);
+
+    Path uploadedFile = uploadDirectory.resolve(storedName).normalize();
+
+    if (!uploadedFile.startsWith(uploadDirectory)) {
+        throw new IllegalArgumentException("Invalid upload path.");
+    }
+
+    Files.write(uploadedFile, fileBytes);
+
+    String submittedAt = Instant.now().toString();
+
+    try (Connection c = connect()) {
+
+        c.setAutoCommit(false);
+
+        try (PreparedStatement p = c.prepareStatement(
+            "INSERT INTO assignment_submissions " +
+            "(assignment_id, faculty_id, owner_id, student_id, student_name, " +
+            "student_email, original_file_name, stored_file_name, submitted_at, status) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Review') " +
+            "ON CONFLICT(faculty_id, assignment_id, owner_id) DO UPDATE SET " +
+            "student_id=excluded.student_id, " +
+            "student_name=excluded.student_name, " +
+            "student_email=excluded.student_email, " +
+            "original_file_name=excluded.original_file_name, " +
+            "stored_file_name=excluded.stored_file_name, " +
+            "submitted_at=excluded.submitted_at, " +
+            "status='Pending Review', marks=NULL, feedback='', reviewed_at=NULL"
+        )) {
+            p.setLong(1, assignmentId);
+            p.setString(2, facultyId);
+            p.setInt(3, owner);
+            p.setString(4, studentId);
+            p.setString(5, studentName);
+            p.setString(6, studentEmail);
+            p.setString(7, safeName);
+            p.setString(8, storedName);
+            p.setString(9, submittedAt);
+
+            p.executeUpdate();
+        }
+
+        c.commit();
+
+    } catch (Exception e) {
+        Files.deleteIfExists(uploadedFile);
+        throw e;
+    }
+
+    // Count submissions in the Student database.
+    long submissionCount = 0;
+
+    try (
+        Connection c = connect();
+        PreparedStatement p = c.prepareStatement(
+            "SELECT COUNT(*) FROM assignment_submissions WHERE assignment_id=? AND faculty_id=?"
+        )
+    ) {
+        p.setLong(1, assignmentId);
+        p.setString(2, facultyId);
+
+        try (ResultSet r = p.executeQuery()) {
+            if (r.next()) submissionCount = r.getLong(1);
+        }
+    }
+
+    // Update the count in the Faculty database.
+    try (
+        Connection c = connectFacultyDb();
+        PreparedStatement p = c.prepareStatement(
+            "UPDATE assignments SET submissions=? WHERE id=? AND faculty_id=?"
+        )
+    ) {
+        p.setLong(1, submissionCount);
+        p.setLong(2, assignmentId);
+        p.setString(3, facultyId);
+        p.executeUpdate();
+    }
+
+    sendJson(x, 201, Map.of(
+        "message", "Assignment submitted successfully.",
+        "status", "Pending Review",
+        "fileName", safeName
+    ));
+}
+
  private static void records(HttpExchange x,int owner,String module,String method)throws Exception{
   if(method.equals("GET")){List<Map<String,Object>> rows=listRecords(owner,module); // Collections + Streams used to normalize response
    List<Map<String,Object>> ordered=rows.stream().sorted(Comparator.comparing(m->String.valueOf(m.get("id")))).collect(Collectors.toList());sendJson(x,200,Map.of("items",ordered));return;}

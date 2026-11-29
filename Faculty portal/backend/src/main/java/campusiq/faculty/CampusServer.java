@@ -8,9 +8,29 @@ import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.nio.file.*;
 
 public class CampusServer {
     private static final Map<String,String> SESSIONS = new ConcurrentHashMap<>();
+    private static final String STUDENT_DB = System.getenv().getOrDefault(
+    "CAMPUSIQ_STUDENT_DB",
+    "C:/Users/Hema J/campus IQ/Student portal/backend/campusiq.db"
+);
+
+private static final String STUDENT_UPLOADS = System.getenv().getOrDefault(
+    "CAMPUSIQ_STUDENT_UPLOADS",
+    "C:/Users/Hema J/campus IQ/Student portal/backend/uploads/assignments"
+);
+
+private static Connection connectStudentDb() throws SQLException {
+    Connection c = DriverManager.getConnection("jdbc:sqlite:" + STUDENT_DB);
+
+    try (Statement s = c.createStatement()) {
+        s.execute("PRAGMA busy_timeout=5000");
+    }
+
+    return c;
+}
     private static final Map<String,String> TABLES = Map.of(
         "courses","courses","attendance","attendance","assignments","assignments",
         "grades","grades","timetable","timetable","events","events",
@@ -61,6 +81,206 @@ public class CampusServer {
             send(e,404,Map.of("error","Endpoint not found","path",path));
         } catch(Exception ex){ex.printStackTrace();send(e,500,Map.of("error","Server error","details",String.valueOf(ex.getMessage())));}
     }
+
+// 1. LIST SUBMISSIONS FOR AN ASSIGNMENT
+private static void listAssignmentSubmissions(
+        HttpExchange e, String faculty, int assignmentId) throws Exception {
+
+    try (Connection fc = DatabaseConnection.getConnection();
+         PreparedStatement check = fc.prepareStatement(
+             "SELECT id FROM assignments WHERE id=? AND faculty_id=?")) {
+
+        check.setInt(1, assignmentId);
+        check.setString(2, faculty);
+
+        try (ResultSet r = check.executeQuery()) {
+            if (!r.next()) {
+                send(e, 404, Map.of("error", "Assignment not found"));
+                return;
+            }
+        }
+    }
+
+    List<Map<String,Object>> submissions = new ArrayList<>();
+
+    try (Connection c = connectStudentDb();
+         PreparedStatement p = c.prepareStatement(
+             "SELECT id, student_id, student_name, student_email, " +
+             "original_file_name, submitted_at, status, marks, feedback, reviewed_at " +
+             "FROM assignment_submissions WHERE assignment_id=? AND faculty_id=? " +
+             "ORDER BY submitted_at DESC")) {
+
+        p.setInt(1, assignmentId);
+        p.setString(2, faculty);
+
+        try (ResultSet r = p.executeQuery()) {
+            while (r.next()) {
+                Map<String,Object> item = new LinkedHashMap<>();
+                item.put("id", r.getInt("id"));
+                item.put("studentId", r.getString("student_id"));
+                item.put("studentName", r.getString("student_name"));
+                item.put("studentEmail", r.getString("student_email"));
+                item.put("fileName", r.getString("original_file_name"));
+                item.put("submittedAt", r.getString("submitted_at"));
+                item.put("status", r.getString("status"));
+                item.put("marks", r.getObject("marks"));
+                item.put("feedback", r.getString("feedback"));
+                item.put("reviewedAt", r.getString("reviewed_at"));
+                submissions.add(item);
+            }
+        }
+    }
+
+    send(e, 200, Map.of("submissions", submissions));
+}
+
+
+// 2. SAVE FACULTY REVIEW
+private static void reviewSubmission(
+        HttpExchange e, String faculty, int submissionId,
+        Map<String,Object> body) throws Exception {
+
+    int assignmentId;
+    int maximumMarks;
+
+    try (Connection c = connectStudentDb();
+         PreparedStatement p = c.prepareStatement(
+             "SELECT assignment_id FROM assignment_submissions " +
+             "WHERE id=? AND faculty_id=?")) {
+
+        p.setInt(1, submissionId);
+        p.setString(2, faculty);
+
+        try (ResultSet r = p.executeQuery()) {
+            if (!r.next()) {
+                send(e, 404, Map.of("error", "Submission not found"));
+                return;
+            }
+            assignmentId = r.getInt("assignment_id");
+        }
+    }
+
+    try (Connection c = DatabaseConnection.getConnection();
+         PreparedStatement p = c.prepareStatement(
+             "SELECT maximum_marks FROM assignments WHERE id=? AND faculty_id=?")) {
+
+        p.setInt(1, assignmentId);
+        p.setString(2, faculty);
+
+        try (ResultSet r = p.executeQuery()) {
+            if (!r.next()) {
+                send(e, 403, Map.of("error", "Assignment access denied"));
+                return;
+            }
+            maximumMarks = r.getInt("maximum_marks");
+        }
+    }
+
+    int marks;
+    try {
+        marks = Integer.parseInt(String.valueOf(body.get("marks")));
+    } catch (Exception ex) {
+        send(e, 400, Map.of("error", "Valid marks are required"));
+        return;
+    }
+
+    if (marks < 0 || marks > maximumMarks) {
+        send(e, 400, Map.of("error", "Marks must be between 0 and " + maximumMarks));
+        return;
+    }
+
+    String feedback = String.valueOf(body.getOrDefault("feedback", ""));
+
+    try (Connection c = connectStudentDb();
+         PreparedStatement p = c.prepareStatement(
+             "UPDATE assignment_submissions SET marks=?, feedback=?, " +
+             "status='Reviewed', reviewed_at=CURRENT_TIMESTAMP " +
+             "WHERE id=? AND faculty_id=?")) {
+
+        p.setInt(1, marks);
+        p.setString(2, feedback);
+        p.setInt(3, submissionId);
+        p.setString(4, faculty);
+
+        if (p.executeUpdate() == 0) {
+            send(e, 404, Map.of("error", "Submission not found"));
+            return;
+        }
+    }
+
+    send(e, 200, Map.of("message", "Review saved successfully"));
+}
+
+
+// 3. DOWNLOAD SUBMITTED FILE
+private static void downloadSubmission(
+        HttpExchange e, String faculty, int submissionId) throws Exception {
+
+    String storedFile;
+    String originalFile;
+
+    int assignmentId;
+
+    try (Connection c = connectStudentDb();
+         PreparedStatement p = c.prepareStatement(
+             "SELECT assignment_id, stored_file_name, original_file_name " +
+             "FROM assignment_submissions WHERE id=? AND faculty_id=?")) {
+
+        p.setInt(1, submissionId);
+        p.setString(2, faculty);
+
+        try (ResultSet r = p.executeQuery()) {
+            if (!r.next()) {
+                send(e, 404, Map.of("error", "Submission not found"));
+                return;
+            }
+
+            assignmentId = r.getInt("assignment_id");
+            storedFile = r.getString("stored_file_name");
+            originalFile = r.getString("original_file_name");
+        }
+    }
+
+    try (Connection c = DatabaseConnection.getConnection();
+         PreparedStatement p = c.prepareStatement(
+             "SELECT id FROM assignments WHERE id=? AND faculty_id=?")) {
+
+        p.setInt(1, assignmentId);
+        p.setString(2, faculty);
+
+        try (ResultSet r = p.executeQuery()) {
+            if (!r.next()) {
+                send(e, 403, Map.of("error", "Assignment access denied"));
+                return;
+            }
+        }
+    }
+
+    Path directory = Path.of(STUDENT_UPLOADS).toAbsolutePath().normalize();
+    Path file = directory.resolve(storedFile).normalize();
+
+    if (!file.startsWith(directory) || !Files.isRegularFile(file)) {
+        send(e, 404, Map.of("error", "Submission file not found"));
+        return;
+    }
+
+    String safeName = originalFile.replace("\"", "")
+                                  .replace("\r", "")
+                                  .replace("\n", "");
+
+    e.getResponseHeaders().set(
+        "Content-Type", "application/octet-stream");
+
+    e.getResponseHeaders().set(
+        "Content-Disposition", "attachment; filename=\"" + safeName + "\"");
+
+    e.sendResponseHeaders(200, Files.size(file));
+
+    try (OutputStream out = e.getResponseBody()) {
+        Files.copy(file, out);
+    }
+}
+
     private static void login(HttpExchange e,Map<String,Object>b)throws Exception{
         String email=str(b,"email"),password=str(b,"password");
         if(email.isBlank()||password.isBlank()){send(e,400,Map.of("error","Email and password are required"));return;}

@@ -5602,4 +5602,137 @@ html[data-theme="dark"] .profile-page {
         text-align: center;
     }
 }
+/* FACULTY PROFILE LOGOUT */
 
+.faculty-logout-card {
+    margin-top: 24px;
+    padding: 24px;
+    background: var(--card-bg, #fff);
+    border: 1px solid var(--border-color, #e5e5e5);
+    border-radius: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+}
+
+.faculty-logout-info {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.faculty-logout-icon {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: #fff0f0;
+    color: #c62828;
+    font-size: 19px;
+}
+
+.faculty-logout-info h3 {
+    margin: 0 0 6px;
+    font-size: 16px;
+}
+
+.faculty-logout-info p {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-muted, #888);
+}
+
+.faculty-logout-btn {
+    padding: 12px 24px;
+    border: 1px solid #e4b4b4;
+    border-radius: 10px;
+    background: #fff0f0;
+    color: #bd2929;
+    font-weight: 700;
+    cursor: pointer;
+    transition: 0.25s ease;
+}
+
+.faculty-logout-btn:hover {
+    background: #bd2929;
+    color: white;
+}
+
+.faculty-logout-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+    .faculty-logout-card {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .faculty-logout-btn {
+        width: 100%;
+    }
+}
+/* FACULTY ASSIGNMENT REVIEW POPUP */
+
+.review-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(0, 0, 0, 0.65);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+}
+
+.review-panel {
+    background: #fffdf7;
+    color: #263b30;
+    width: 100%;
+    max-width: 750px;
+    max-height: 85vh;
+    overflow-y: auto;
+    padding: 28px;
+    border-radius: 16px;
+    position: relative;
+}
+
+.review-close {
+    float: right;
+    font-size: 26px;
+    border: none;
+    background: none;
+    cursor: pointer;
+}
+
+.review-card {
+    border: 1px solid #d9dfd7;
+    padding: 18px;
+    margin: 16px 0;
+    border-radius: 12px;
+}
+
+.review-card input,
+.review-card textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 8px 0 14px;
+    padding: 11px;
+}
+
+.review-card textarea {
+    min-height: 90px;
+    resize: vertical;
+}
+
+.review-card button {
+    padding: 10px 16px;
+    margin: 5px;
+    cursor: pointer;
+    border-radius: 7px;
+}

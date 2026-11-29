@@ -1873,3 +1873,341 @@ if (uploadArea && assignmentFile) {
         }
     });
 }
+
+// STUDENT PROFILE LOGOUT
+const studentLogoutBtn = document.getElementById("studentLogoutBtn");
+
+if (studentLogoutBtn) {
+    studentLogoutBtn.addEventListener("click", async function () {
+        const confirmLogout = confirm("Are you sure you want to log out?");
+
+        if (!confirmLogout) return;
+
+        studentLogoutBtn.disabled = true;
+        studentLogoutBtn.textContent = "Logging out...";
+
+        try {
+            const response = await fetch("/api/logout", {
+                method: "POST",
+                credentials: "include"
+            });
+
+            if (!response.ok) {
+                throw new Error("Logout failed");
+            }
+
+            window.location.replace("login.html");
+
+        } catch (error) {
+            alert("Unable to log out. Please try again.");
+            studentLogoutBtn.disabled = false;
+            studentLogoutBtn.innerHTML = "<span>↪</span> Logout";
+        }
+    });
+}
+// =====================================================
+// CAMPUSIQ REAL STUDENT ASSIGNMENT SUBMISSION
+// Loads Faculty assignments and uploads files to Java API
+// =====================================================
+document.addEventListener("DOMContentLoaded", function () {
+    if (!location.pathname.toLowerCase().endsWith("assignments.html")) return;
+
+    const listArea = document.querySelector(".assignment-list-area");
+    const fileInput = document.getElementById("assignmentFile");
+    const uploadArea = document.getElementById("uploadArea");
+    const fileLabel = document.getElementById("selectedFileName");
+
+    if (!listArea || !fileInput) return;
+
+    let assignments = [];
+    let activeAssignment = null;
+    let uploading = false;
+
+    function escapeHTML(value) {
+        return String(value ?? "").replace(/[&<>"']/g, char => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[char]);
+    }
+
+    function formatDate(value) {
+        if (!value) return "Not specified";
+        const date = new Date(value + "T00:00:00");
+        return Number.isNaN(date.getTime())
+            ? value
+            : date.toLocaleDateString("en-GB", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric"
+            });
+    }
+
+    function getStatus(item) {
+        if (item.submitted) {
+            return item.submissionStatus || "Submitted";
+        }
+
+        if (String(item.status).toLowerCase() !== "active") {
+            return item.status || "Closed";
+        }
+
+        if (item.dueDate) {
+            const due = new Date(item.dueDate + "T23:59:59");
+            if (!Number.isNaN(due.getTime()) && due < new Date()) {
+                return "Overdue";
+            }
+        }
+
+        return "Pending";
+    }
+
+    function renderAssignments() {
+        let container = document.getElementById("liveAssignmentList");
+
+        if (!container) {
+            container = document.createElement("div");
+            container.id = "liveAssignmentList";
+
+            const tabs = listArea.querySelector(".assignment-tabs");
+            if (tabs) {
+                tabs.insertAdjacentElement("afterend", container);
+            } else {
+                listArea.appendChild(container);
+            }
+        }
+
+        const activeTab = listArea.querySelector(".assignment-tab.active");
+        const filter = activeTab
+            ? activeTab.textContent.trim().split(/\s+/)[0].toLowerCase()
+            : "all";
+
+        const visible = assignments.filter(item => {
+            const status = getStatus(item).toLowerCase();
+
+            if (filter === "pending") return status.includes("pending") || status.includes("overdue");
+            if (filter === "submitted") return status.includes("submitted") || status.includes("reviewed");
+            if (filter === "overdue") return status.includes("overdue");
+
+            return true;
+        });
+
+        const count = listArea.querySelector(".assignment-count");
+        if (count) count.textContent = assignments.length + " TOTAL";
+
+        const tabs = listArea.querySelectorAll(".assignment-tab");
+        tabs.forEach(tab => {
+            const name = tab.textContent.trim().split(/\s+/)[0].toLowerCase();
+            let number = assignments.length;
+
+            if (name === "pending") {
+                number = assignments.filter(a => {
+                    const s = getStatus(a).toLowerCase();
+                    return s.includes("pending") || s.includes("overdue");
+                }).length;
+            } else if (name === "submitted") {
+                number = assignments.filter(a => getStatus(a).toLowerCase().includes("submitted")
+                    || getStatus(a).toLowerCase().includes("reviewed")).length;
+            } else if (name === "overdue") {
+                number = assignments.filter(a => getStatus(a).toLowerCase().includes("overdue")).length;
+            }
+
+            const span = tab.querySelector("span");
+            if (span) span.textContent = number;
+        });
+
+        if (!visible.length) {
+            container.innerHTML = '<p class="assignment-empty">No assignments found in this category.</p>';
+            return;
+        }
+
+        container.innerHTML = visible.map(item => {
+            const status = getStatus(item);
+            const submitted = Boolean(item.submitted);
+            const closed = String(item.status).toLowerCase() !== "active";
+            const marks = item.marks !== null && item.marks !== undefined
+                ? escapeHTML(item.marks) + " / " + escapeHTML(item.maximumMarks)
+                : "Not graded";
+
+            return `
+                <article class="assignment-task-card" data-assignment-id="${escapeHTML(item.id)}">
+                    <div class="task-subject-icon task-green">A</div>
+                    <div class="task-main">
+                        <div class="task-meta">
+                            <span>${escapeHTML(item.course)}</span>
+                            <span class="task-priority priority-medium">FACULTY ASSIGNMENT</span>
+                        </div>
+                        <h3>${escapeHTML(item.title)}</h3>
+                        <p>${escapeHTML(item.description || "No additional instructions provided.")}</p>
+                        <div class="task-details">
+                            <span>Due: ${escapeHTML(formatDate(item.dueDate))}</span>
+                            <span>${escapeHTML(item.maximumMarks)} Marks</span>
+                        </div>
+                        ${submitted ? `
+                            <p class="assignment-review-info">
+                                File submitted. Result: ${marks}
+                            </p>
+                            ${item.feedback ? `<p class="assignment-review-info">Faculty feedback: ${escapeHTML(item.feedback)}</p>` : ""}
+                        ` : ""}
+                    </div>
+                    <div class="task-action">
+                        <span class="task-status ${status.toLowerCase().includes("submitted") || status.toLowerCase().includes("reviewed") ? "status-submitted" : status.toLowerCase() === "overdue" ? "status-overdue" : "status-pending"}">
+                            ${escapeHTML(status)}
+                        </span>
+                        ${!closed ? `
+                            <button type="button" class="task-submit-button" data-submit-id="${escapeHTML(item.id)}">
+                                ${submitted ? "Replace Submission" : "Submit Work"}
+                            </button>
+                        ` : ""}
+                    </div>
+                </article>
+            `;
+        }).join("");
+    }
+
+    async function loadAssignments() {
+        const container = document.getElementById("liveAssignmentList");
+        if (container) container.innerHTML = "<p>Loading assignments...</p>";
+
+        try {
+            const response = await fetch("/api/assignments", {
+                method: "GET",
+                credentials: "include"
+            });
+
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(result.error || "Could not load assignments.");
+            }
+
+            assignments = result.items || [];
+            renderAssignments();
+
+        } catch (error) {
+            if (container) {
+                container.innerHTML = `<p class="assignment-empty">${escapeHTML(error.message)}</p>`;
+            }
+        }
+    }
+
+    async function uploadSelectedFile(file) {
+        if (!activeAssignment) {
+            alert("First select an assignment using its Submit Work button.");
+            return;
+        }
+
+        if (uploading) return;
+
+        const allowed = /\.(pdf|doc|docx|zip|txt|java|html|css|js)$/i;
+
+        if (!allowed.test(file.name)) {
+            alert("Unsupported file type. Choose PDF, DOC, DOCX, ZIP, TXT, JAVA, HTML, CSS or JS.");
+            return;
+        }
+
+        if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+            alert("File size must be between 1 byte and 5 MB.");
+            return;
+        }
+
+        uploading = true;
+
+        if (fileLabel) fileLabel.textContent = "Uploading " + file.name + "...";
+
+        try {
+            const base64 = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result).split(",")[1]);
+                reader.onerror = () => reject(new Error("Could not read the selected file."));
+                reader.readAsDataURL(file);
+            });
+
+            const response = await fetch(
+                `/api/assignments/${encodeURIComponent(activeAssignment.id)}/submit`,
+                {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        fileName: file.name,
+                        contentBase64: base64
+                    })
+                }
+            );
+
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(result.error || result.details || "Upload failed.");
+            }
+
+            alert("Assignment submitted successfully. Your faculty can now review it.");
+
+            activeAssignment = null;
+            fileInput.value = "";
+            if (fileLabel) fileLabel.textContent = "No file selected";
+
+            await loadAssignments();
+
+        } catch (error) {
+            alert(error.message);
+            if (fileLabel) fileLabel.textContent = "Upload failed. Please try again.";
+        } finally {
+            uploading = false;
+        }
+    }
+
+    // Handle dynamically generated assignment buttons.
+    listArea.addEventListener("click", function (event) {
+        const button = event.target.closest("[data-submit-id]");
+        if (!button) return;
+
+        const id = Number(button.dataset.submitId);
+        activeAssignment = assignments.find(item => Number(item.id) === id);
+
+        if (!activeAssignment) {
+            alert("Assignment not found. Refresh the page.");
+            return;
+        }
+
+        fileInput.click();
+    });
+
+    fileInput.addEventListener("change", function () {
+        const file = fileInput.files && fileInput.files[0];
+
+        if (!file) return;
+
+        if (fileLabel) fileLabel.textContent = "Selected: " + file.name;
+
+        uploadSelectedFile(file);
+    });
+
+    if (uploadArea) {
+        uploadArea.addEventListener("click", function () {
+            if (!activeAssignment) {
+                // The user can still choose a file, but must select an assignment first.
+                if (fileLabel) fileLabel.textContent = "Select an assignment's Submit Work button first.";
+            }
+        }, true);
+    }
+
+    // Reuse existing assignment tabs with live database cards.
+    listArea.querySelectorAll(".assignment-tab").forEach(tab => {
+        tab.addEventListener("click", function () {
+            listArea.querySelectorAll(".assignment-tab").forEach(t => t.classList.remove("active"));
+            tab.classList.add("active");
+            renderAssignments();
+        });
+    });
+
+    // Remove static demonstration assignments.
+    listArea.querySelectorAll(".assignment-task-card").forEach(card => card.remove());
+
+    loadAssignments();
+});
