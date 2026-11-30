@@ -2086,6 +2086,7 @@ document.addEventListener("DOMContentLoaded", function () {
             }
 
             assignments = result.items || [];
+            listArea.querySelectorAll(".assignment-task-card").forEach(card => card.remove());
             renderAssignments();
 
         } catch (error) {
@@ -2227,9 +2228,6 @@ document.addEventListener("DOMContentLoaded", function () {
             renderAssignments();
         });
     });
-
-    // Remove static demonstration assignments.
-    listArea.querySelectorAll(".assignment-task-card").forEach(card => card.remove());
 
     loadAssignments();
 });

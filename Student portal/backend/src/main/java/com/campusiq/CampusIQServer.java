@@ -5,10 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.*;
 import java.io.*;
 import java.net.*;
+import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.sql.*;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Collectors;
@@ -22,6 +24,15 @@ public class CampusIQServer {
     "C:/Users/Hema J/campus IQ/Faculty portal/backend/database/faculty_portal.db"
 );
  private static final Path FRONT=Paths.get("../frontend").toAbsolutePath().normalize();
+ private static final String FACULTY_API_BASE =
+     System.getenv().getOrDefault("FACULTY_API_BASE", "").replaceAll("/+$", "");
+ private static final String FACULTY_API_EMAIL =
+     System.getenv().getOrDefault("FACULTY_API_EMAIL", "");
+ private static final String FACULTY_API_PASSWORD =
+     System.getenv().getOrDefault("FACULTY_API_PASSWORD", "");
+ private static final HttpClient HTTP = HttpClient.newBuilder()
+     .connectTimeout(Duration.ofSeconds(20))
+     .build();
  private static final ObjectMapper JSON=new ObjectMapper();
  private static final Set<String> MODULES=Set.of("assignments","attendance","calendar","events","grievances","library","payments","quizzes","quiz_attempts","results","timetable","notifications","students","faculty","courses","resources","activities","bookings");
  private static final ConcurrentMap<String,Integer> SESSIONS=new ConcurrentHashMap<>();
@@ -121,6 +132,110 @@ public class CampusIQServer {
  // GET FACULTY-CREATED ASSIGNMENTS FOR A STUDENT
 private static void listFacultyAssignments(HttpExchange x, int owner) throws Exception {
 
+    if (FACULTY_API_BASE.isBlank()) {
+        listFacultyAssignmentsLocal(x, owner);
+        return;
+    }
+
+    if (FACULTY_API_EMAIL.isBlank() || FACULTY_API_PASSWORD.isBlank()) {
+        throw new IllegalStateException("Faculty API credentials are not configured.");
+    }
+
+    HttpRequest loginRequest = HttpRequest.newBuilder()
+        .uri(URI.create(FACULTY_API_BASE + "/login"))
+        .header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(
+            Map.of("email", FACULTY_API_EMAIL, "password", FACULTY_API_PASSWORD)
+        )))
+        .build();
+
+    HttpResponse<String> loginResponse =
+        HTTP.send(loginRequest, HttpResponse.BodyHandlers.ofString());
+
+    if (loginResponse.statusCode() != 200) {
+        throw new IllegalStateException("Faculty API login failed. HTTP " + loginResponse.statusCode());
+    }
+
+    String token = JSON.readTree(loginResponse.body()).path("token").asText();
+
+    if (token.isBlank()) {
+        throw new IllegalStateException("Faculty API did not return an access token.");
+    }
+
+    HttpRequest assignmentsRequest = HttpRequest.newBuilder()
+        .uri(URI.create(FACULTY_API_BASE + "/assignments"))
+        .header("Authorization", "Bearer " + token)
+        .GET()
+        .build();
+
+    HttpResponse<String> assignmentsResponse =
+        HTTP.send(assignmentsRequest, HttpResponse.BodyHandlers.ofString());
+
+    if (assignmentsResponse.statusCode() != 200) {
+        throw new IllegalStateException("Could not load Faculty assignments. HTTP "
+            + assignmentsResponse.statusCode());
+    }
+
+    com.fasterxml.jackson.databind.JsonNode root =
+        JSON.readTree(assignmentsResponse.body());
+
+    com.fasterxml.jackson.databind.JsonNode rows =
+        root.isArray() ? root : root.path("items");
+
+    List<Map<String, Object>> assignments = new ArrayList<>();
+    Map<String, Object> studentInfo = student(owner);
+
+    for (com.fasterxml.jackson.databind.JsonNode r : rows) {
+        long assignmentId = r.path("id").asLong();
+        String facultyId = r.path("faculty_id").asText();
+
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", assignmentId);
+        item.put("facultyId", facultyId);
+        item.put("title", r.path("title").asText(""));
+        item.put("course", r.path("course").asText(""));
+        item.put("description", r.path("description").asText(""));
+        item.put("dueDate", r.path("due_date").asText(""));
+        item.put("maximumMarks", r.path("maximum_marks").asInt());
+        item.put("status", r.path("status").asText(""));
+        item.put("submissions", r.path("submissions").asInt());
+        item.put("totalStudents", r.path("total_students").asInt());
+
+        try (
+            Connection c = connect();
+            PreparedStatement p = c.prepareStatement(
+                "SELECT id, submitted_at, status, marks, feedback " +
+                "FROM assignment_submissions " +
+                "WHERE assignment_id=? AND faculty_id=? AND owner_id=?"
+            )
+        ) {
+            p.setLong(1, assignmentId);
+            p.setString(2, facultyId);
+            p.setInt(3, owner);
+
+            try (ResultSet submission = p.executeQuery()) {
+                if (submission.next()) {
+                    item.put("submissionId", submission.getLong("id"));
+                    item.put("submittedAt", submission.getString("submitted_at"));
+                    item.put("submissionStatus", submission.getString("status"));
+                    item.put("marks", submission.getObject("marks"));
+                    item.put("feedback", submission.getString("feedback"));
+                    item.put("submitted", true);
+                } else {
+                    item.put("submissionId", null);
+                    item.put("submissionStatus", "Not Submitted");
+                    item.put("submitted", false);
+                }
+            }
+        }
+
+        assignments.add(item);
+    }
+
+    sendJson(x, 200, Map.of("items", assignments));
+}
+private static void listFacultyAssignmentsLocal(HttpExchange x, int owner) throws Exception {
+
     List<Map<String, Object>> assignments = new ArrayList<>();
 
     Map<String, Object> studentInfo = student(owner);
@@ -193,7 +308,6 @@ private static void submitAssignment(
         HttpExchange x, int owner, String assignmentIdText) throws Exception {
 
     long assignmentId;
-
     try {
         assignmentId = Long.parseLong(assignmentIdText);
         if (assignmentId <= 0) throw new NumberFormatException();
@@ -202,7 +316,6 @@ private static void submitAssignment(
     }
 
     Map<String, Object> body = readJson(x);
-
     String fileName = str(body, "fileName").trim();
     String base64 = str(body, "contentBase64");
 
@@ -225,7 +338,6 @@ private static void submitAssignment(
     }
 
     byte[] fileBytes;
-
     try {
         fileBytes = Base64.getDecoder().decode(base64);
     } catch (IllegalArgumentException e) {
@@ -237,37 +349,102 @@ private static void submitAssignment(
     }
 
     String facultyId;
+    String facultyToken = null;
 
-    try (
-        Connection c = connectFacultyDb();
-        PreparedStatement p = c.prepareStatement(
-            "SELECT faculty_id, status FROM assignments WHERE id=?"
-        )
-    ) {
-        p.setLong(1, assignmentId);
+    if (!FACULTY_API_BASE.isBlank()) {
+        if (FACULTY_API_EMAIL.isBlank() || FACULTY_API_PASSWORD.isBlank()) {
+            throw new IllegalStateException("Faculty API credentials are not configured.");
+        }
 
-        try (ResultSet r = p.executeQuery()) {
-            if (!r.next()) {
-                throw new IllegalArgumentException("Assignment not found.");
+        HttpRequest loginRequest = HttpRequest.newBuilder()
+            .uri(URI.create(FACULTY_API_BASE + "/login"))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(
+                Map.of("email", FACULTY_API_EMAIL, "password", FACULTY_API_PASSWORD)
+            )))
+            .build();
+
+        HttpResponse<String> loginResponse =
+            HTTP.send(loginRequest, HttpResponse.BodyHandlers.ofString());
+
+        if (loginResponse.statusCode() != 200) {
+            throw new IllegalStateException("Faculty API login failed.");
+        }
+
+        facultyToken = JSON.readTree(loginResponse.body()).path("token").asText();
+
+        if (facultyToken.isBlank()) {
+            throw new IllegalStateException("Faculty API did not return an access token.");
+        }
+
+        HttpRequest assignmentsRequest = HttpRequest.newBuilder()
+            .uri(URI.create(FACULTY_API_BASE + "/assignments"))
+            .header("Authorization", "Bearer " + facultyToken)
+            .GET()
+            .build();
+
+        HttpResponse<String> assignmentsResponse =
+            HTTP.send(assignmentsRequest, HttpResponse.BodyHandlers.ofString());
+
+        if (assignmentsResponse.statusCode() != 200) {
+            throw new IllegalStateException("Could not verify Faculty assignment.");
+        }
+
+        com.fasterxml.jackson.databind.JsonNode root =
+            JSON.readTree(assignmentsResponse.body());
+
+        com.fasterxml.jackson.databind.JsonNode rows =
+            root.isArray() ? root : root.path("items");
+
+        facultyId = null;
+
+        for (com.fasterxml.jackson.databind.JsonNode row : rows) {
+            if (row.path("id").asLong() == assignmentId) {
+                facultyId = row.path("faculty_id").asText();
+
+                if (!"Active".equalsIgnoreCase(row.path("status").asText())) {
+                    throw new IllegalArgumentException("This assignment is closed.");
+                }
+                break;
             }
+        }
 
-            facultyId = r.getString("faculty_id");
+        if (facultyId == null || facultyId.isBlank()) {
+            throw new IllegalArgumentException("Assignment not found.");
+        }
 
-            if (!"Active".equalsIgnoreCase(r.getString("status"))) {
-                throw new IllegalArgumentException("This assignment is closed.");
+    } else {
+        try (
+            Connection c = connectFacultyDb();
+            PreparedStatement p = c.prepareStatement(
+                "SELECT faculty_id, status FROM assignments WHERE id=?"
+            )
+        ) {
+            p.setLong(1, assignmentId);
+
+            try (ResultSet r = p.executeQuery()) {
+                if (!r.next()) {
+                    throw new IllegalArgumentException("Assignment not found.");
+                }
+
+                facultyId = r.getString("faculty_id");
+
+                if (!"Active".equalsIgnoreCase(r.getString("status"))) {
+                    throw new IllegalArgumentException("This assignment is closed.");
+                }
             }
         }
     }
 
     Map<String, Object> studentInfo = student(owner);
-
     String studentId = String.valueOf(studentInfo.get("studentId"));
     String studentName = String.valueOf(studentInfo.get("name"));
     String studentEmail = String.valueOf(studentInfo.get("email"));
 
     String storedName = UUID.randomUUID().toString() + extension;
-    Path uploadDirectory = Paths.get("uploads", "assignments")
-        .toAbsolutePath().normalize();
+    Path uploadDirectory = Paths.get(
+        System.getenv().getOrDefault("CAMPUSIQ_UPLOADS", "uploads/assignments")
+    ).toAbsolutePath().normalize();
 
     Files.createDirectories(uploadDirectory);
 
@@ -278,11 +455,9 @@ private static void submitAssignment(
     }
 
     Files.write(uploadedFile, fileBytes);
-
     String submittedAt = Instant.now().toString();
 
     try (Connection c = connect()) {
-
         c.setAutoCommit(false);
 
         try (PreparedStatement p = c.prepareStatement(
@@ -308,18 +483,15 @@ private static void submitAssignment(
             p.setString(7, safeName);
             p.setString(8, storedName);
             p.setString(9, submittedAt);
-
             p.executeUpdate();
         }
 
         c.commit();
-
     } catch (Exception e) {
         Files.deleteIfExists(uploadedFile);
         throw e;
     }
 
-    // Count submissions in the Student database.
     long submissionCount = 0;
 
     try (
@@ -336,17 +508,37 @@ private static void submitAssignment(
         }
     }
 
-    // Update the count in the Faculty database.
-    try (
-        Connection c = connectFacultyDb();
-        PreparedStatement p = c.prepareStatement(
-            "UPDATE assignments SET submissions=? WHERE id=? AND faculty_id=?"
-        )
-    ) {
-        p.setLong(1, submissionCount);
-        p.setLong(2, assignmentId);
-        p.setString(3, facultyId);
-        p.executeUpdate();
+    if (!FACULTY_API_BASE.isBlank()) {
+        HttpRequest updateRequest = HttpRequest.newBuilder()
+            .uri(URI.create(FACULTY_API_BASE + "/assignments/" + assignmentId))
+            .header("Authorization", "Bearer " + facultyToken)
+            .header("Content-Type", "application/json")
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(
+                JSON.writeValueAsString(Map.of("submissions", submissionCount))
+            ))
+            .build();
+
+        HttpResponse<String> updateResponse =
+            HTTP.send(updateRequest, HttpResponse.BodyHandlers.ofString());
+
+        if (updateResponse.statusCode() != 200) {
+            throw new IllegalStateException(
+                "Submission saved, but Faculty count update failed. HTTP "
+                + updateResponse.statusCode()
+            );
+        }
+    } else {
+        try (
+            Connection c = connectFacultyDb();
+            PreparedStatement p = c.prepareStatement(
+                "UPDATE assignments SET submissions=? WHERE id=? AND faculty_id=?"
+            )
+        ) {
+            p.setLong(1, submissionCount);
+            p.setLong(2, assignmentId);
+            p.setString(3, facultyId);
+            p.executeUpdate();
+        }
     }
 
     sendJson(x, 201, Map.of(
@@ -355,8 +547,7 @@ private static void submitAssignment(
         "fileName", safeName
     ));
 }
-
- private static void records(HttpExchange x,int owner,String module,String method)throws Exception{
+private static void records(HttpExchange x,int owner,String module,String method)throws Exception{
   if(method.equals("GET")){List<Map<String,Object>> rows=listRecords(owner,module); // Collections + Streams used to normalize response
    List<Map<String,Object>> ordered=rows.stream().sorted(Comparator.comparing(m->String.valueOf(m.get("id")))).collect(Collectors.toList());sendJson(x,200,Map.of("items",ordered));return;}
   if(method.equals("POST")){Map<String,Object> data=readJson(x);long id=createRecord(owner,module,data);Map<String,Object> result=new LinkedHashMap<>(data);result.put("id",id);sendJson(x,201,Map.of("message","Saved successfully.","item",result));return;}
