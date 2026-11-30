@@ -178,7 +178,7 @@
 
                         <div class="task-action">
                             <span class="task-status status-pending">Pending</span>
-                            <button class="task-submit-button">Submit Work ↗</button>
+                            <button class="task-submit-button">Submit Work &#8594;</button>
                         </div>
                     </article>
 
@@ -204,7 +204,7 @@
 
                         <div class="task-action">
                             <span class="task-status status-pending">Pending</span>
-                            <button class="task-submit-button">Submit Work ↗</button>
+                            <button class="task-submit-button">Submit Work &#8594;</button>
                         </div>
                     </article>
 
@@ -282,11 +282,11 @@
                         <strong class="deadline-assignment">Library Management System</strong>
                         <p>Object Oriented Programming</p>
 
-                        <span class="deadline-reminder">◷ Submission approaching</span>
+                        <span class="deadline-reminder">&#9711; Submission approaching</span>
                     </div>
 
                     <div class="upload-area" id="uploadArea">
-                        <div class="upload-icon">↑</div>
+                        <div class="upload-icon">&#8679;</div>
                         <h4>Upload your work</h4>
                         <p>PDF, DOCX, ZIP or other permitted files</p>
 
@@ -298,6 +298,11 @@
                         >
 
                         <p id="selectedFileName">No file selected</p>
+<button type="button" id="submitAssignmentButton"
+        class="task-submit-button assignment-final-submit" disabled>
+    Submit Assignment
+</button>
+<p id="assignmentUploadMessage" role="status"></p>
                     </div>
 
                     <div class="submission-tip">
@@ -358,3 +363,4 @@
 <script src="app.js"></script>
 </body>
 </html>
+

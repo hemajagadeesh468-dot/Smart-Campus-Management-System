@@ -1680,7 +1680,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     // 2. ASSIGNMENTS: select a file, attach it to a task and mark submitted.
-    if (page === "assignments.html") {
+    if (false && page === "assignments.html") {
         const input = $one("#assignmentFileInput");
         const fileLabel = $one("#assignmentSelectedFile");
         const message = $one("#assignmentUploadMessage");
@@ -1916,6 +1916,8 @@ document.addEventListener("DOMContentLoaded", function () {
     const fileInput = document.getElementById("assignmentFile");
     const uploadArea = document.getElementById("uploadArea");
     const fileLabel = document.getElementById("selectedFileName");
+    const submitButton = document.getElementById("submitAssignmentButton");
+    const uploadMessage = document.getElementById("assignmentUploadMessage");
 
     if (!listArea || !fileInput) return;
 
@@ -2180,13 +2182,33 @@ document.addEventListener("DOMContentLoaded", function () {
 
     fileInput.addEventListener("change", function () {
         const file = fileInput.files && fileInput.files[0];
-
         if (!file) return;
 
         if (fileLabel) fileLabel.textContent = "Selected: " + file.name;
+        if (submitButton) submitButton.disabled = false;
 
-        uploadSelectedFile(file);
+        if (uploadMessage) {
+            uploadMessage.textContent = "File selected. Click Submit Assignment to upload.";
+        }
     });
+
+    if (submitButton) {
+        submitButton.addEventListener("click", function () {
+            const file = fileInput.files && fileInput.files[0];
+
+            if (!activeAssignment) {
+                alert("Please select an assignment first.");
+                return;
+            }
+
+            if (!file) {
+                alert("Please choose a file first.");
+                return;
+            }
+
+            uploadSelectedFile(file);
+        });
+    }
 
     if (uploadArea) {
         uploadArea.addEventListener("click", function () {
