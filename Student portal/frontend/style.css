@@ -11667,3 +11667,46 @@ html[data-theme="dark"] .transcript-hero {
     margin-right: 8px;
     font-size: 17px;
 }
+
+/* CampusIQ Back to Home Button */
+.campusiq-back-home {
+    position: fixed;
+    top: 22px;
+    left: 22px;
+    z-index: 9999;
+
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+
+    padding: 11px 19px;
+
+    background: #f8f5ec;
+    color: #254b38;
+
+    border: 1px solid #c9d5c8;
+    border-radius: 10px;
+
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+    transition: all 0.25s ease;
+}
+
+.campusiq-back-home:hover {
+    background: #254b38;
+    color: #ffffff;
+    border-color: #254b38;
+    transform: translateY(-2px);
+}
+
+@media (max-width: 600px) {
+    .campusiq-back-home {
+        top: 12px;
+        left: 12px;
+        padding: 9px 13px;
+        font-size: 12px;
+    }
+}
