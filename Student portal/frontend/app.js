@@ -2211,3 +2211,138 @@ document.addEventListener("DOMContentLoaded", function () {
 
     loadAssignments();
 });
+
+
+function downloadPaymentReceipt(button) {
+    const row = button.closest("tr");
+    const cells = row.querySelectorAll("td");
+
+    if (cells.length < 5) {
+        alert("Payment details could not be found.");
+        return;
+    }
+
+    const transactionName = cells[0].querySelector("strong")?.innerText || "Payment";
+    const transactionId = cells[0].querySelector("span")?.innerText || "N/A";
+    const date = cells[1].innerText;
+    const method = cells[2].innerText;
+    const amount = cells[3].innerText;
+    const status = cells[4].innerText;
+
+    if (status.trim().toLowerCase() !== "paid") {
+        alert("Receipt is available only for completed payments.");
+        return;
+    }
+
+    const escapeHTML = (value) =>
+        String(value).replace(/[&<>"']/g, char => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[char]);
+
+    const receiptNumber = "CAMPUSIQ-" + transactionId;
+
+    const receiptWindow = window.open("", "_blank", "width=750,height=800");
+
+    if (!receiptWindow) {
+        alert("Please allow pop-ups to open your receipt.");
+        return;
+    }
+
+    receiptWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="UTF-8">
+            <title>CampusIQ Receipt - ${escapeHTML(transactionId)}</title>
+            <style>
+                body {
+                    font-family: Arial, sans-serif;
+                    background: #f4f6f4;
+                    padding: 35px;
+                    color: #263b30;
+                }
+                .receipt {
+                    max-width: 620px;
+                    margin: auto;
+                    background: white;
+                    padding: 35px;
+                    border: 1px solid #dce5dc;
+                    border-radius: 12px;
+                }
+                h1 { color: #254b38; margin-bottom: 5px; }
+                .subtitle { color: #718078; }
+                .status {
+                    color: #16834a;
+                    font-weight: bold;
+                    font-size: 18px;
+                }
+                .line {
+                    display: flex;
+                    justify-content: space-between;
+                    gap: 15px;
+                    padding: 14px 0;
+                    border-bottom: 1px solid #e8eee8;
+                }
+                .line strong { text-align: right; }
+                .amount { font-size: 25px; color: #254b38; }
+                .footer {
+                    margin-top: 30px;
+                    text-align: center;
+                    color: #718078;
+                    font-size: 13px;
+                }
+                @media print {
+                    body { background: white; padding: 0; }
+                    .receipt { border: none; }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="receipt">
+                <h1>CampusIQ</h1>
+                <p class="subtitle">Student Portal — Payment Receipt</p>
+                <hr>
+                <h2>${escapeHTML(transactionName)}</h2>
+                <p class="status">✓ ${escapeHTML(status)}</p>
+
+                <div class="line">
+                    <span>Receipt Number</span>
+                    <strong>${escapeHTML(receiptNumber)}</strong>
+                </div>
+                <div class="line">
+                    <span>Transaction ID</span>
+                    <strong>${escapeHTML(transactionId)}</strong>
+                </div>
+                <div class="line">
+                    <span>Payment Date</span>
+                    <strong>${escapeHTML(date)}</strong>
+                </div>
+                <div class="line">
+                    <span>Payment Method</span>
+                    <strong>${escapeHTML(method)}</strong>
+                </div>
+                <div class="line">
+                    <span>Amount Paid</span>
+                    <strong class="amount">${escapeHTML(amount)}</strong>
+                </div>
+
+                <div class="footer">
+                    <p>This receipt reflects the transaction record displayed in CampusIQ.</p>
+                    <p>© 2026 CampusIQ Student Portal</p>
+                </div>
+            </div>
+            <script>
+                window.onload = function() {
+                    window.print();
+                };
+            <\/script>
+        </body>
+        </html>
+    `);
+
+    receiptWindow.document.close();
+}
