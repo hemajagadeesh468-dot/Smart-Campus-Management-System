@@ -194,5 +194,61 @@
 </div>
 
 <script src="script.js"></script>
-</body>
+<script id="campusiq-admin-mobile-navigation">
+(function () {
+    const sidebar = document.querySelector(".sidebar");
+    const main = document.querySelector(".main-content");
+
+    if (!sidebar || !main) return;
+
+    const button = document.createElement("button");
+    button.className = "admin-mobile-menu";
+    button.type = "button";
+    button.textContent = "☰";
+    button.setAttribute("aria-label", "Open navigation menu");
+    button.setAttribute("aria-expanded", "false");
+
+    const overlay = document.createElement("div");
+    overlay.className = "admin-mobile-overlay";
+
+    document.body.appendChild(overlay);
+    document.body.appendChild(button);
+
+    function closeMenu() {
+        sidebar.classList.remove("admin-mobile-open");
+        overlay.classList.remove("active");
+        button.setAttribute("aria-expanded", "false");
+        button.setAttribute("aria-label", "Open navigation menu");
+    }
+
+    function openMenu() {
+        sidebar.classList.add("admin-mobile-open");
+        overlay.classList.add("active");
+        button.setAttribute("aria-expanded", "true");
+        button.setAttribute("aria-label", "Close navigation menu");
+    }
+
+    button.addEventListener("click", function () {
+        if (sidebar.classList.contains("admin-mobile-open")) {
+            closeMenu();
+        } else {
+            openMenu();
+        }
+    });
+
+    overlay.addEventListener("click", closeMenu);
+
+    sidebar.querySelectorAll("a").forEach(function (link) {
+        link.addEventListener("click", closeMenu);
+    });
+
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") closeMenu();
+    });
+
+    window.addEventListener("resize", function () {
+        if (window.innerWidth > 768) closeMenu();
+    });
+})();
+</script></body>
 </html>
