@@ -1,5 +1,4 @@
-﻿
-const CACHE_NAME = "campusiq-v2";
+﻿const CACHE_NAME = "campusiq-root-v3";
 
 const APP_FILES = [
     "/",
@@ -8,6 +7,7 @@ const APP_FILES = [
     "/welcome.css",
     "/portals.html",
     "/index.css",
+    "/manifest.json",
     "/campusiq-icon.svg"
 ];
 
@@ -17,7 +17,6 @@ self.addEventListener("install", event => {
             cache.addAll(APP_FILES)
         )
     );
-
     self.skipWaiting();
 });
 
@@ -26,12 +25,14 @@ self.addEventListener("activate", event => {
         caches.keys().then(keys =>
             Promise.all(
                 keys
-                    .filter(key => key !== CACHE_NAME)
+                    .filter(key =>
+                        key.startsWith("campusiq-root-") &&
+                        key !== CACHE_NAME
+                    )
                     .map(key => caches.delete(key))
             )
         )
     );
-
     self.clients.claim();
 });
 
@@ -41,6 +42,9 @@ self.addEventListener("fetch", event => {
     const url = new URL(event.request.url);
 
     if (url.origin !== self.location.origin) return;
+
+    // Never cache API requests or private portal data.
+    if (/\/api(?:\/|$)/i.test(url.pathname)) return;
 
     if (event.request.mode === "navigate") {
         event.respondWith(
